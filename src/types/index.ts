@@ -206,3 +206,18 @@ export interface UserProfile {
   createdAt: string;
   updatedAt: string | null;
 }
+
+export type PinLength = 4 | 6;
+
+export interface AppLockConfig {
+  pinEnabled: boolean;
+  biometricEnabled: boolean;
+  pinLength: PinLength;
+}
+
+export interface BiometricStatus {
+  isModuleAvailable: boolean;
+  hasHardware: boolean;
+  isEnrolled: boolean;
+  label: string;
+}

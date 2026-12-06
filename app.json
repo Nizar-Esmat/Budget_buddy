@@ -38,6 +38,19 @@
           "icon": "./assets/icon.png",
           "color": "#408A71"
         }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow BudgetBuddy to use biometrics to unlock the app."
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": true,
+          "faceIDPermission": "Allow BudgetBuddy to securely store your app lock credentials."
+        }
       ]
     ],
     "scheme": "budgetbuddy",

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { View, ActivityIndicator } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -7,8 +7,10 @@ import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeProvider, useTheme } from '@/theme/ThemeContext';
 import { UserProvider, useUser } from '@/contexts/UserContext';
+import { AppLockProvider, useAppLock } from '@/contexts/AppLockContext';
 import { StatusBar } from 'expo-status-bar';
 import { DialogProvider } from '@/components/AppDialog';
+import AppLockScreen from '@/components/AppLockScreen';
 import {
   initNotifications,
   syncReminderSchedule,
@@ -18,14 +20,23 @@ import {
 function RootLayoutNav() {
   const { colors, isDark } = useTheme();
   const { activeUser, switchUserByUuid, consumePendingRoute } = useUser();
+  const { isLocked } = useAppLock();
   const router = useRouter();
+  const deferredRouteRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (isLocked) return;
+    const deferred = deferredRouteRef.current;
+    if (deferred) {
+      deferredRouteRef.current = null;
+      router.push(deferred as never);
+      return;
+    }
     const pending = consumePendingRoute();
     if (pending) {
       router.push(pending as never);
     }
-  }, [consumePendingRoute, router]);
+  }, [consumePendingRoute, isLocked, router]);
 
   useEffect(() => {
     initNotifications();
@@ -37,6 +48,8 @@ function RootLayoutNav() {
       if (action === 'add-expense') {
         if (userUuid && activeUser && userUuid !== activeUser.uuid) {
           await switchUserByUuid(userUuid, '/add-expense');
+        } else if (isLocked) {
+          deferredRouteRef.current = '/add-expense';
         } else {
           router.push('/add-expense');
         }
@@ -46,7 +59,7 @@ function RootLayoutNav() {
     return () => {
       unsubscribe();
     };
-  }, [activeUser, router, switchUserByUuid]);
+  }, [activeUser, isLocked, router, switchUserByUuid]);
 
   return (
     <DialogProvider>
@@ -68,6 +81,7 @@ function RootLayoutNav() {
           <Stack.Screen name="loans" />
           <Stack.Screen name="add-loan" />
         </Stack>
+        <AppLockScreen />
       </View>
     </DialogProvider>
   );
@@ -75,8 +89,9 @@ function RootLayoutNav() {
 
 function UserScopedApp() {
   const { activeUser, ready } = useUser();
+  const { ready: lockReady } = useAppLock();
 
-  if (!ready || !activeUser) {
+  if (!ready || !lockReady || !activeUser) {
     return (
       <View style={{ flex: 1, backgroundColor: '#091413', alignItems: 'center', justifyContent: 'center' }}>
         <ActivityIndicator color="#408A71" size="large" />
@@ -109,7 +124,9 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#091413' }}>
           <UserProvider>
-            <UserScopedApp />
+            <AppLockProvider>
+              <UserScopedApp />
+            </AppLockProvider>
           </UserProvider>
         </GestureHandlerRootView>
       </SafeAreaProvider>

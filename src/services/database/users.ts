@@ -203,3 +203,25 @@ export async function removeUserFromRegistry(userId: number): Promise<UserProfil
   await db.runAsync('DELETE FROM users WHERE id = ?', [userId]);
   return target;
 }
+
+export async function getRegistryMetaValue(key: string): Promise<string | null> {
+  const db = await getRegistryDb();
+  const row = await db.getFirstAsync<{ value: string }>(
+    'SELECT value FROM registry_meta WHERE key = ?',
+    [key],
+  );
+  return row?.value ?? null;
+}
+
+export async function setRegistryMetaValue(key: string, value: string): Promise<void> {
+  const db = await getRegistryDb();
+  await db.runAsync(
+    'INSERT OR REPLACE INTO registry_meta (key, value) VALUES (?, ?)',
+    [key, value],
+  );
+}
+
+export async function deleteRegistryMetaValue(key: string): Promise<void> {
+  const db = await getRegistryDb();
+  await db.runAsync('DELETE FROM registry_meta WHERE key = ?', [key]);
+}

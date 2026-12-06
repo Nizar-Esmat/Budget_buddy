@@ -30,7 +30,10 @@ import { seedActiveDatabaseWithSampleData, DatabaseBackupData } from '@/services
 import { useAppDialog } from '@/components/AppDialog';
 import { ReminderSettings, UserProfile } from '@/types';
 import { useUser } from '@/contexts/UserContext';
+import { useAppLock } from '@/contexts/AppLockContext';
 import { ProfileNameModal } from '@/components/ProfileSwitcherModal';
+import PinSetupModal, { PinSetupMode } from '@/components/PinSetupModal';
+import { authenticateWithBiometrics, isAppLockSupported } from '@/services/appLock';
 import {
   getReminderSettings,
   saveReminderSettings,
@@ -79,8 +82,16 @@ export default function SettingsScreen() {
     deleteUser,
     importAsNewUser,
   } = useUser();
+  const {
+    config: lockConfig,
+    biometricStatus,
+    toggleBiometrics,
+    refreshBiometricStatus,
+  } = useAppLock();
 
   const ringColor = colors.textPrimary;
+
+  const [pinModalMode, setPinModalMode] = useState<PinSetupMode | null>(null);
 
   const [syncingAction, setSyncingAction] = useState<
     'export_json' | 'export_db' | 'import' | 'sample' | null
@@ -112,6 +123,106 @@ export default function SettingsScreen() {
       isMounted = false;
     };
   }, []);
+
+  const handleTogglePinLock = (enabled: boolean) => {
+    if (enabled) {
+      if (!isAppLockSupported()) {
+        showDialog({
+          title: 'Rebuild Required',
+          message:
+            'PIN Lock requires native secure storage. Please rebuild your development build using:\n\nnpx expo run:android',
+          icon: '🔒',
+          type: 'warning',
+          buttons: [{ text: 'OK', style: 'default' }],
+        });
+        return;
+      }
+      setPinModalMode('create');
+    } else {
+      setPinModalMode('verify_disable');
+    }
+  };
+
+  const handleToggleBiometric = async (enabled: boolean) => {
+    if (!enabled) {
+      await toggleBiometrics(false);
+      return;
+    }
+
+    if (!lockConfig.pinEnabled) {
+      showDialog({
+        title: 'PIN Lock Required',
+        message: 'Set up a numeric PIN first before enabling biometric unlock.',
+        icon: '🔐',
+        type: 'info',
+        buttons: [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Set Up PIN',
+            style: 'default',
+            onPress: () => {
+              if (!isAppLockSupported()) {
+                showDialog({
+                  title: 'Rebuild Required',
+                  message:
+                    'PIN Lock requires native secure storage. Please rebuild your development build using:\n\nnpx expo run:android',
+                  icon: '🔒',
+                  type: 'warning',
+                  buttons: [{ text: 'OK', style: 'default' }],
+                });
+                return;
+              }
+              setPinModalMode('create');
+            },
+          },
+        ],
+      });
+      return;
+    }
+
+    const status = await refreshBiometricStatus();
+    if (!status.isModuleAvailable) {
+      showDialog({
+        title: 'Rebuild Required',
+        message:
+          'Fingerprint unlock requires the native biometric module in your app binary.\n\nRebuild your APK with EAS:\nnpx eas build --profile development --platform android\n\n(Or open the project in Expo Go / rebuild locally with Android Studio).',
+        icon: '🔒',
+        type: 'warning',
+        buttons: [{ text: 'OK', style: 'default' }],
+      });
+      return;
+    }
+
+    if (!status.hasHardware) {
+      showDialog({
+        title: 'Biometrics Unavailable',
+        message:
+          'This device does not support fingerprint or biometric authentication.',
+        icon: '⚠️',
+        type: 'warning',
+        buttons: [{ text: 'OK', style: 'default' }],
+      });
+      return;
+    }
+
+    if (!status.isEnrolled) {
+      showDialog({
+        title: `No ${status.label} Enrolled`,
+        message: `Please add a ${status.label.toLowerCase()} in your device settings first before enabling this option.`,
+        icon: '⚠️',
+        type: 'warning',
+        buttons: [{ text: 'OK', style: 'default' }],
+      });
+      return;
+    }
+
+    const authResult = await authenticateWithBiometrics(
+      `Confirm ${status.label} to enable quick unlock`,
+    );
+    if (authResult.success) {
+      await toggleBiometrics(true);
+    }
+  };
 
   const handleToggleReminder = async (enabled: boolean) => {
     if (enabled) {
@@ -701,6 +812,144 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        {/* ── Security ───────────────────────────────────── */}
+
+        <Text
+          style={[
+            styles.sectionLabel,
+            { color: colors.textSecondary, marginTop: 24 },
+          ]}
+        >
+          Security
+        </Text>
+        <View style={[styles.card, { backgroundColor: colors.card }]}>
+          <View style={styles.navRow}>
+            <View style={styles.navRowLeft}>
+              <View
+                style={[
+                  styles.navIcon,
+                  { backgroundColor: colors.primary + '33' },
+                ]}
+              >
+                <Ionicons
+                  name='lock-closed-outline'
+                  size={16}
+                  color={colors.primary}
+                />
+              </View>
+              <View>
+                <Text style={[styles.navLabel, { color: colors.textPrimary }]}>
+                  PIN Lock
+                </Text>
+                <Text style={[styles.navSub, { color: colors.textSecondary }]}>
+                  {lockConfig.pinEnabled
+                    ? `Active (${lockConfig.pinLength}-digit PIN on launch)`
+                    : 'Require a numeric PIN to open the app'}
+                </Text>
+              </View>
+            </View>
+            <Switch
+              value={lockConfig.pinEnabled}
+              onValueChange={handleTogglePinLock}
+              trackColor={{
+                false: isDark ? '#3F3F46' : '#D4D4D8',
+                true: colors.primary,
+              }}
+              thumbColor="#FFFFFF"
+              ios_backgroundColor={isDark ? '#3F3F46' : '#D4D4D8'}
+              accessibilityLabel="Toggle PIN Lock"
+              accessibilityRole="switch"
+            />
+          </View>
+
+          {lockConfig.pinEnabled && (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <TouchableOpacity
+                style={styles.navRowWithBorder}
+                onPress={() => setPinModalMode('change')}
+                activeOpacity={0.6}
+                accessibilityRole="button"
+                accessibilityLabel="Change PIN"
+              >
+                <View style={styles.navRowLeft}>
+                  <View
+                    style={[
+                      styles.navIcon,
+                      { backgroundColor: colors.primary + '33' },
+                    ]}
+                  >
+                    <Ionicons
+                      name='key-outline'
+                      size={16}
+                      color={colors.primary}
+                    />
+                  </View>
+                  <View>
+                    <Text style={[styles.navLabel, { color: colors.textPrimary }]}>
+                      Change PIN
+                    </Text>
+                    <Text style={[styles.navSub, { color: colors.textSecondary }]}>
+                      Update your numeric lock PIN
+                    </Text>
+                  </View>
+                </View>
+                <Ionicons
+                  name='chevron-forward'
+                  size={18}
+                  color={colors.textSecondary}
+                />
+              </TouchableOpacity>
+            </>
+          )}
+
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <View style={styles.navRow}>
+            <View style={styles.navRowLeft}>
+              <View
+                style={[
+                  styles.navIcon,
+                  { backgroundColor: colors.primary + '33' },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    biometricStatus.label === 'Face ID'
+                      ? 'scan-outline'
+                      : 'finger-print-outline'
+                  }
+                  size={16}
+                  color={colors.primary}
+                />
+              </View>
+              <View>
+                <Text style={[styles.navLabel, { color: colors.textPrimary }]}>
+                  {`${biometricStatus.label} Unlock`}
+                </Text>
+                <Text style={[styles.navSub, { color: colors.textSecondary }]}>
+                  {!lockConfig.pinEnabled
+                    ? 'Enable PIN Lock first'
+                    : lockConfig.biometricEnabled
+                      ? `Unlock with ${biometricStatus.label.toLowerCase()} on launch`
+                      : `Use ${biometricStatus.label.toLowerCase()} alongside PIN`}
+                </Text>
+              </View>
+            </View>
+            <Switch
+              value={lockConfig.biometricEnabled}
+              onValueChange={handleToggleBiometric}
+              trackColor={{
+                false: isDark ? '#3F3F46' : '#D4D4D8',
+                true: colors.primary,
+              }}
+              thumbColor="#FFFFFF"
+              ios_backgroundColor={isDark ? '#3F3F46' : '#D4D4D8'}
+              accessibilityLabel={`Toggle ${biometricStatus.label} Unlock`}
+              accessibilityRole="switch"
+            />
+          </View>
+        </View>
+
         {/* ── Reminders & Notifications ─────────────────── */}
 
         <Text
@@ -1281,6 +1530,40 @@ export default function SettingsScreen() {
               message: `Created "${name}" and imported backup:\n\n${formatImportSummary(summary)}`,
               icon: '✅',
               type: 'success',
+              buttons: [{ text: 'OK', style: 'default' }],
+            });
+          }
+        }}
+      />
+      <PinSetupModal
+        visible={pinModalMode !== null}
+        mode={pinModalMode ?? 'create'}
+        onClose={() => setPinModalMode(null)}
+        onSuccess={() => {
+          const completedMode = pinModalMode;
+          setPinModalMode(null);
+          if (completedMode === 'create') {
+            showDialog({
+              title: 'PIN Lock Enabled',
+              message: 'BudgetBuddy will ask for your PIN on cold launch.',
+              icon: '🔒',
+              type: 'success',
+              buttons: [{ text: 'OK', style: 'default' }],
+            });
+          } else if (completedMode === 'change') {
+            showDialog({
+              title: 'PIN Updated',
+              message: 'Your new PIN has been saved.',
+              icon: '✅',
+              type: 'success',
+              buttons: [{ text: 'OK', style: 'default' }],
+            });
+          } else if (completedMode === 'verify_disable') {
+            showDialog({
+              title: 'PIN Lock Disabled',
+              message: 'App Lock and biometric unlock have been turned off.',
+              icon: '🔓',
+              type: 'info',
               buttons: [{ text: 'OK', style: 'default' }],
             });
           }
